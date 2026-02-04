@@ -1,0 +1,17 @@
+-sv
+src/bias_child.sv
+src/bias_parent.sv
+src/control_unit.sv
+src/fixedpoint.sv
+src/gradient_descent.sv
+src/leaky_relu_child.sv
+src/leaky_relu_derivative_child.sv
+src/leaky_relu_derivative_parent.sv
+src/leaky_relu_parent.sv
+src/loss_child.sv
+src/loss_parent.sv
+src/pe.sv
+src/systolic.sv
+src/tpu.sv
+src/unified_buffer.sv
+src/vpu.sv
