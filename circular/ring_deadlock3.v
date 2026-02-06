@@ -29,7 +29,7 @@ module ring_node_bug #(
     if (!rst_n) begin
       grant_out <= 1'b0; // important: start empty -> deadlock stable point
     end else begin
-      grant_out <= want && grant_in && next_has_grant;
+      grant_out <= want && grant_in && next_has_grant; //DEADLOCK BUG HERE
     end
   end
 
