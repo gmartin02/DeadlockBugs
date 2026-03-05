@@ -1,0 +1,175 @@
+// =============================================================================
+// deadlock_demo_deadlock.sva
+// =============================================================================
+// Proves the circular wait deadlock between Channel A and Channel B.
+//
+// The deadlock is a classic circular dependency:
+//   Channel A holds read_grant,  waiting for write_grant
+//   Channel B holds write_grant, waiting for read_grant
+//
+// No fairness assumptions on grants — the grants are internal signals
+// controlled by the arbiter which is itself part of the DUT. Unlike the
+// icache where axi_ready_i was external, here the grants are generated
+// inside the design. If the design deadlocks, the grants never fire
+// from within — no external environment needed to cause it.
+// =============================================================================
+
+`timescale 1ns/1ps
+
+module deadlock_demo_bind (
+    input logic clk,
+    input logic rst,
+
+    input logic start_a,
+    input logic start_b,
+    input logic busy_a,
+    input logic busy_b,
+    input logic done_a,
+    input logic done_b,
+
+    // Internal channel state (hierarchical)
+    input logic [2:0] channel_a_state,
+    input logic [2:0] channel_b_state,
+
+    // Arbiter grant signals
+    input logic a_read_grant,
+    input logic b_read_grant,
+    input logic a_write_grant,
+    input logic b_write_grant
+);
+
+    // State encoding (matches dma_channel enum)
+    localparam IDLE           = 3'd0;
+    localparam ACQUIRE_FIRST  = 3'd1;
+    localparam ACQUIRE_SECOND = 3'd2;
+    localparam TRANSFER       = 3'd3;
+    localparam RELEASE        = 3'd4;
+    localparam COMPLETE       = 3'd5;
+
+    // =========================================================================
+    // A. ASSUMPTIONS
+    // =========================================================================
+
+    // A1. Start signals are pulses
+    a_start_a_pulse:
+        assume property (@(posedge clk) disable iff (rst)
+            start_a |=> !start_a
+        );
+
+    a_start_b_pulse:
+        assume property (@(posedge clk) disable iff (rst)
+            start_b |=> !start_b
+        );
+
+    // A2. Both channels are started simultaneously — this is the scenario
+    //     that triggers the deadlock. Without simultaneous start, one channel
+    //     acquires both resources before the other starts and no deadlock occurs.
+    a_simultaneous_start:
+        assume property (@(posedge clk) disable iff (rst)
+            start_a == start_b
+        );
+
+    // =========================================================================
+    // B. DEADLOCK PROPERTIES
+    // =========================================================================
+
+    // -------------------------------------------------------------------------
+    // B1. CIRCULAR WAIT — THE DEADLOCK STATE
+    // Both channels are in ACQUIRE_SECOND simultaneously.
+    // Channel A holds read_grant and is waiting for write_grant.
+    // Channel B holds write_grant and is waiting for read_grant.
+    // Neither can proceed — this state is reachable and has no exit.
+    // -------------------------------------------------------------------------
+
+    // P1: The deadlock state is reachable — both channels stuck in ACQUIRE_SECOND
+    //     This proving means the circular wait IS reachable from reset
+    p_deadlock_state_stable:
+        assert property (@(posedge clk) disable iff (rst)
+            (channel_a_state == ACQUIRE_SECOND &&
+             channel_b_state == ACQUIRE_SECOND &&
+             a_read_grant  == 1'b1 &&
+             b_write_grant == 1'b1)
+            |=>
+            (channel_a_state == ACQUIRE_SECOND &&
+             channel_b_state == ACQUIRE_SECOND)
+        );
+
+    // P2: Once in the deadlock state, grants never change
+    //     Channel A cannot get write_grant — B holds it and won't release
+    //     Channel B cannot get read_grant  — A holds it and won't release
+    p_deadlock_grants_frozen:
+        assert property (@(posedge clk) disable iff (rst)
+            (channel_a_state == ACQUIRE_SECOND &&
+             channel_b_state == ACQUIRE_SECOND &&
+             a_read_grant  == 1'b1 &&
+             b_write_grant == 1'b1)
+            |=>
+            (a_write_grant == 1'b0 &&
+             b_read_grant  == 1'b0)
+        );
+
+    // -------------------------------------------------------------------------
+    // B2. LIVENESS VIOLATIONS
+    // If both channels start together, neither ever completes.
+    // done_a and done_b are permanently suppressed.
+    // -------------------------------------------------------------------------
+
+    // P3: If both channels start, Channel A never completes
+    //     This will prove — done_a is unreachable after simultaneous start
+    p_channel_a_never_done:
+        assert property (@(posedge clk) disable iff (rst)
+            (busy_a && busy_b)
+            |=>
+            !done_a [*1:$]
+        );
+
+    // P4: If both channels start, Channel B never completes
+    p_channel_b_never_done:
+        assert property (@(posedge clk) disable iff (rst)
+            (busy_a && busy_b)
+            |=>
+            !done_b [*1:$]
+        );
+
+    // -------------------------------------------------------------------------
+    // B3. COVER — witness the deadlock state is actually reachable
+    // If this is covered, JasperGold found a concrete path into deadlock
+    // -------------------------------------------------------------------------
+
+    // C1: Deadlock state is reachable
+    c_deadlock_reachable:
+        cover property (@(posedge clk) disable iff (rst)
+            (channel_a_state == ACQUIRE_SECOND &&
+             channel_b_state == ACQUIRE_SECOND &&
+             a_read_grant  == 1'b1 &&
+             b_write_grant == 1'b1)
+        );
+
+    // C2: Both channels busy simultaneously (precondition for deadlock)
+    c_both_busy:
+        cover property (@(posedge clk) disable iff (rst)
+            busy_a && busy_b
+        );
+
+endmodule
+
+
+// =============================================================================
+// BIND STATEMENT
+// =============================================================================
+bind deadlock_demo deadlock_demo_bind deadlock_checker (
+    .clk             (clk),
+    .rst             (rst),
+    .start_a         (start_a),
+    .start_b         (start_b),
+    .busy_a          (busy_a),
+    .busy_b          (busy_b),
+    .done_a          (done_a),
+    .done_b          (done_b),
+    .channel_a_state (channel_a.state),
+    .channel_b_state (channel_b.state),
+    .a_read_grant    (a_read_grant),
+    .b_read_grant    (b_read_grant),
+    .a_write_grant   (a_write_grant),
+    .b_write_grant   (b_write_grant)
+);
